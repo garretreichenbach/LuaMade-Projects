@@ -40,7 +40,8 @@ function GUIManager.new()
     self.height = gfx.getHeight()
     self.frameCount = 0
     self.running = false
-    self.frameDelayMs = 33 -- ~30 FPS
+    self.frameDelayMs = 33 -- ~30 FPS (kept for compatibility; run() is event-driven)
+    self.dataRefreshMs = 500 -- how often to refresh data labels when idle (ms)
     self.layoutCallback = nil
     self.clearConsoleOnStart = true
 
@@ -283,32 +284,44 @@ function GUIManager:run(maxFrames)
         input.consumeMouse()
     end
 
+    -- Initial draw so the UI is visible immediately.
+    self:update(0)
+    self:draw()
+
+    -- Event-driven loop: only redraw when mouse state changes OR the data
+    -- refresh interval fires.  This eliminates the clear→redraw flicker that
+    -- occurs when layers are wiped every frame regardless of changes.
+    local POLL_MS       = 50   -- how long to block waiting for input per slice
+    local refreshMs     = math.max(100, math.floor(self.dataRefreshMs or 500))
+    local pollsPerRefresh = math.max(1, math.floor(refreshMs / POLL_MS))
+    local pollCount     = 0
+
     while self.running and self.frameCount < maxFrames do
-        local deltaTime = self.frameDelayMs / 1000
+        local e = nil
+        if input and input.waitFor then
+            e = input.waitFor(POLL_MS / 1000)
+        elseif util and util.sleep then
+            util.sleep(POLL_MS / 1000)
+        end
 
-        -- Draw before waiting so the first frame is visible immediately.
-        self:update(deltaTime)
-        self:draw()
+        local needsRedraw = false
 
-        -- Some runtimes may block input.waitFor until an event arrives.
-        -- Wait in short slices so we keep repainting even with no input.
-        local waitedMs = 0
-        while self.running and self.frameCount < maxFrames and waitedMs < self.frameDelayMs do
-            local sliceMs = math.min(10, self.frameDelayMs - waitedMs)
-            local e = nil
+        -- Mouse event → dispatch and redraw immediately so hover/press is visible.
+        if e ~= nil and self:_isMouseEvent(e) then
+            self:_dispatchMouseEvent(e)
+            needsRedraw = true
+        end
 
-            if input and input.waitFor then
-                -- LuaMade input.waitFor expects seconds.
-                e = input.waitFor(sliceMs / 1000)
-            elseif util and util.sleep then
-                util.sleep(sliceMs / 1000)
-            end
+        -- Timed data refresh (approximate: POLL_MS × pollsPerRefresh ≈ refreshMs).
+        pollCount = pollCount + 1
+        if pollCount >= pollsPerRefresh then
+            pollCount    = 0
+            needsRedraw  = true
+        end
 
-            if self:_isMouseEvent(e) then
-                self:_dispatchMouseEvent(e)
-            end
-
-            waitedMs = waitedMs + sliceMs
+        if needsRedraw then
+            self:update(POLL_MS / 1000)
+            self:draw()
         end
     end
 
@@ -321,6 +334,10 @@ end
 
 function GUIManager:setFrameDelayMs(delayMs)
     self.frameDelayMs = math.max(1, math.floor(delayMs or 33))
+end
+
+function GUIManager:setDataRefreshMs(ms)
+    self.dataRefreshMs = math.max(100, math.floor(ms or 500))
 end
 
 function GUIManager:setBackgroundColor(r, g, b, a)

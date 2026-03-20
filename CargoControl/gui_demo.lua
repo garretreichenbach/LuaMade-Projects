@@ -90,9 +90,8 @@ local lastActionMsg = "Ready. Use the controls below to manage fleets and reques
 -- ============================================================================
 
 local manager = gui.GUIManager.new()
-local FRAME_DELAY_MS = 33 -- ~30 FPS
 local DEMO_RUN_SECONDS = 15 * 60
-manager:setFrameDelayMs(FRAME_DELAY_MS)
+manager:setDataRefreshMs(500)   -- refresh data labels every 500 ms when idle
 manager:setBackgroundColor(0.03, 0.04, 0.07, 1.0)
 
 -- Opaque cover layer to mask terminal text under the dashboard.
@@ -510,5 +509,7 @@ manager:setLayoutCallback(function(_, w, h)
     reqBtnLayout:recalculateLayout()
 end)
 
--- Run for ~15 minutes at the configured frame delay.
-manager:run(math.floor((DEMO_RUN_SECONDS * 1000) / FRAME_DELAY_MS))
+-- Run indefinitely (until the game terminates the script).
+-- The 15-minute soft limit is intentionally removed because frame count is no
+-- longer a reliable proxy for wall-clock time in the event-driven run loop.
+manager:run()
