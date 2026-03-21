@@ -1,5 +1,5 @@
 -- /lib/config.lua
--- CargoControl Configuration Manager
+-- cargocontrol Configuration Manager
 -- Persists settings and named entity registries to the virtual filesystem.
 -- All data is stored as JSON under /home/cargocontrol/.
 
@@ -17,7 +17,7 @@ local FLEETS_FILE = CONFIG_DIR .. "/fleets.json"
 
 local DEFAULTS = {
     hostname       = "cargocontrol-01",
-    -- Network channel that all CargoControl nodes subscribe to.
+    -- Network channel that all cargocontrol nodes subscribe to.
     broadcastChannel = "cargocontrol",
     -- How often (seconds) the fleet manager polls ship status.
     pollIntervalSec = 10,

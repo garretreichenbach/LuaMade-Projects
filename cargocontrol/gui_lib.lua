@@ -1,5 +1,5 @@
 -- /lib/gui_lib.lua
--- CargoControl GUI Library
+-- cargocontrol GUI Library
 -- Reusable, resize-aware GUI components for LuaMade gfx.
 
 local GUI = {}
@@ -47,6 +47,17 @@ function GUIManager.new()
 
     self.backgroundColor = { r = 0.03, g = 0.04, b = 0.07, a = 1.0 }
     self.borderColor = { r = 0.22, g = 0.4, b = 0.95, a = 0.85 }
+    self.mouseOffsetX = 0
+    self.mouseOffsetY = 0
+    self.mouseState = {
+        hasPosition = false,
+        insideCanvas = false,
+        uiX = 0,
+        uiY = 0,
+        rawX = nil,
+        rawY = nil,
+        leftDown = false,
+    }
 
     self:_initializeLayers()
 
@@ -157,6 +168,11 @@ end
 function GUIManager:draw()
     self:_checkWindowResize()
     self:_applyLayout()
+
+    -- Stage every clear + redraw atomically so the render thread never snapshots
+    -- a partially-filled buffer (fixes flicker caused by per-operation locking).
+    if gfx.beginBatch then gfx.beginBatch() end
+
     self:_drawBackground()
     self:_clearDynamicLayers()
 
@@ -165,6 +181,8 @@ function GUIManager:draw()
             component:draw()
         end
     end
+
+    if gfx.commitBatch then gfx.commitBatch() end
 
     self.frameCount = self.frameCount + 1
 end
@@ -185,15 +203,17 @@ local function _coerceButtonName(raw)
         if raw == 1 then return "left" end
         if raw == 2 then return "right" end
         if raw == 3 then return "middle" end
-        return "left"
+        if raw == 0 then return "left" end
+        return "none"
     end
     if type(raw) == "string" then
         local v = string.lower(raw)
         if v == "1" or v == "left" then return "left" end
         if v == "2" or v == "right" then return "right" end
         if v == "3" or v == "middle" then return "middle" end
+        if v == "0" or v == "none" then return "none" end
     end
-    return "left"
+    return "none"
 end
 
 function GUIManager:_isMouseEvent(e)
@@ -220,13 +240,61 @@ function GUIManager:_normalizeMouseEvent(e)
         action = ""
     end
 
-    local uiX = tonumber(e.uiX or e.x or e.mouseX or e.canvasX or e.screenX)
-    local uiY = tonumber(e.uiY or e.y or e.mouseY or e.canvasY or e.screenY)
+    local layout = nil
+    if input and input.getUiLayout then
+        local ok, result = pcall(input.getUiLayout)
+        if ok and type(result) == "table" then
+            layout = result
+        end
+    end
+
+    local eventCanvasX = tonumber(e.canvasX)
+    local eventCanvasY = tonumber(e.canvasY)
+    local layoutCanvasX = layout and tonumber(layout.canvasX) or nil
+    local layoutCanvasY = layout and tonumber(layout.canvasY) or nil
+    local canvasOriginX = eventCanvasX or layoutCanvasX
+    local canvasOriginY = eventCanvasY or layoutCanvasY
+
+    local uiX = tonumber(e.uiX)
+    local uiY = tonumber(e.uiY)
+
+    -- If runtime doesn't provide uiX/uiY directly, derive local canvas coords.
+    if uiX == nil then
+        local absX = tonumber(e.x or e.mouseX or e.screenX)
+        if absX ~= nil and canvasOriginX ~= nil then
+            uiX = absX - canvasOriginX
+        else
+            uiX = absX
+        end
+    end
+    if uiY == nil then
+        local absY = tonumber(e.y or e.mouseY or e.screenY)
+        if absY ~= nil and canvasOriginY ~= nil then
+            uiY = absY - canvasOriginY
+        else
+            uiY = absY
+        end
+    end
+
+    local rawX = uiX
+    local rawY = uiY
+    if uiX ~= nil then
+        uiX = uiX + (self.mouseOffsetX or 0)
+    end
+    if uiY ~= nil then
+        uiY = uiY + (self.mouseOffsetY or 0)
+    end
 
     local insideCanvas = e.insideCanvas
     if insideCanvas == nil then
+        local canvasW = layout and tonumber(layout.canvasWidth) or nil
+        local canvasH = layout and tonumber(layout.canvasHeight) or nil
+        if canvasW == nil or canvasH == nil then
+            canvasW = self.width
+            canvasH = self.height
+        end
         if uiX ~= nil and uiY ~= nil then
-            insideCanvas = (uiX >= 0 and uiX < self.width and uiY >= 0 and uiY < self.height)
+            insideCanvas = (uiX >= 0 and uiX < canvasW and uiY >= 0 and uiY < canvasH)
         else
             insideCanvas = true
         end
@@ -247,6 +315,8 @@ function GUIManager:_normalizeMouseEvent(e)
         insideCanvas = insideCanvas,
         uiX = uiX,
         uiY = uiY,
+        rawX = rawX,
+        rawY = rawY,
         button = _coerceButtonName(e.button or e.btn or e.mouseButton),
         pressed = pressed,
         released = released,
@@ -258,6 +328,24 @@ function GUIManager:_dispatchMouseEvent(e)
     local mouseEvent = self:_normalizeMouseEvent(e)
     if not mouseEvent then
         return
+    end
+
+    -- Keep latest cursor/left-button state globally so components can derive
+    -- hover even when runtimes emit odd mouse move/release event shapes.
+    if mouseEvent.uiX ~= nil and mouseEvent.uiY ~= nil then
+        self.mouseState.hasPosition = true
+        self.mouseState.uiX = mouseEvent.uiX
+        self.mouseState.uiY = mouseEvent.uiY
+        self.mouseState.rawX = mouseEvent.rawX
+        self.mouseState.rawY = mouseEvent.rawY
+    end
+    self.mouseState.insideCanvas = mouseEvent.insideCanvas ~= false
+    if mouseEvent.button == "left" then
+        if mouseEvent.pressed then
+            self.mouseState.leftDown = true
+        elseif mouseEvent.released then
+            self.mouseState.leftDown = false
+        end
     end
 
     -- Walk component list back-to-front so topmost (last added) gets priority.
@@ -291,17 +379,21 @@ function GUIManager:run(maxFrames)
     -- Event-driven loop: only redraw when mouse state changes OR the data
     -- refresh interval fires.  This eliminates the clear→redraw flicker that
     -- occurs when layers are wiped every frame regardless of changes.
-    local POLL_MS       = 50   -- how long to block waiting for input per slice
-    local refreshMs     = math.max(100, math.floor(self.dataRefreshMs or 500))
+    --
+    -- NOTE: input.waitFor(int timeoutMs) expects MILLISECONDS as an integer.
+    -- Passing a fractional value (e.g. 0.05) coerces to int 0, which makes it
+    -- behave as a non-blocking poll() — causing a hot busy-loop.
+    local POLL_MS         = 50   -- milliseconds to block waiting for each event
+    local refreshMs       = math.max(100, math.floor(self.dataRefreshMs or 500))
     local pollsPerRefresh = math.max(1, math.floor(refreshMs / POLL_MS))
-    local pollCount     = 0
+    local pollCount       = 0
 
     while self.running and self.frameCount < maxFrames do
         local e = nil
         if input and input.waitFor then
-            e = input.waitFor(POLL_MS / 1000)
+            e = input.waitFor(POLL_MS)          -- pass ms directly; Java takes int timeoutMs
         elseif util and util.sleep then
-            util.sleep(POLL_MS / 1000)
+            util.sleep(POLL_MS / 1000.0)        -- util.sleep takes seconds (float OK)
         end
 
         local needsRedraw = false
@@ -320,7 +412,7 @@ function GUIManager:run(maxFrames)
         end
 
         if needsRedraw then
-            self:update(POLL_MS / 1000)
+            self:update(POLL_MS / 1000.0)
             self:draw()
         end
     end
@@ -338,6 +430,12 @@ end
 
 function GUIManager:setDataRefreshMs(ms)
     self.dataRefreshMs = math.max(100, math.floor(ms or 500))
+end
+
+
+function GUIManager:setMouseOffset(offsetX, offsetY)
+    self.mouseOffsetX = math.floor(tonumber(offsetX) or 0)
+    self.mouseOffsetY = math.floor(tonumber(offsetY) or 0)
 end
 
 function GUIManager:setBackgroundColor(r, g, b, a)
@@ -672,6 +770,42 @@ end
 function Button:update(_deltaTime)
 end
 
+local function _drawButtonScanlineFill(x, y, width, height, color)
+    local w = math.max(0, math.floor(width or 0))
+    local h = math.max(0, math.floor(height or 0))
+    if w <= 0 or h <= 0 then
+        return
+    end
+
+    local x1 = x
+    local x2 = x + w - 1
+    for row = 0, h - 1 do
+        local yRow = y + row
+        gfx.line(x1, yRow, x2, yRow, color.r, color.g, color.b, color.a, 1.0)
+    end
+end
+
+local function _buttonContainsPoint(btn, px, py, canvasHeight)
+    if px == nil or py == nil then
+        return false
+    end
+
+    -- Primary: top-left origin hit-test (expected coordinate space).
+    if btn:pointInBounds(px, py) then
+        return true
+    end
+
+    -- Fallback: some runtime/input paths report Y from bottom origin.
+    if canvasHeight and canvasHeight > 0 then
+        local flippedY = (canvasHeight - 1) - py
+        if btn:pointInBounds(px, flippedY) then
+            return true
+        end
+    end
+
+    return false
+end
+
 function Button:onMouseEvent(e)
     if not self.enabled then
         self.hovered = false
@@ -691,7 +825,8 @@ function Button:onMouseEvent(e)
         return false
     end
 
-    local inside = self:pointInBounds(px, py)
+    local canvasHeight = self.manager and self.manager.height or nil
+    local inside = _buttonContainsPoint(self, px, py, canvasHeight)
     local button = e.button or "left"
 
     if e.pressed and button == "left" then
@@ -727,6 +862,16 @@ function Button:draw()
     gfx.setLayer(self.layer)
 
     local color = self.backgroundColor
+    local ms = self.manager.mouseState
+    if self.enabled and ms and ms.hasPosition then
+        local canvasHeight = self.manager and self.manager.height or nil
+        local inside = ms.insideCanvas and _buttonContainsPoint(self, ms.uiX, ms.uiY, canvasHeight)
+        self.hovered = inside
+        if not inside and not ms.leftDown then
+            self.pressed = false
+        end
+    end
+
     if not self.enabled then
         color = self.disabledColor
     elseif self.pressed then
@@ -742,7 +887,9 @@ function Button:draw()
         textColor = self.disabledTextColor
     end
 
-    gfx.rect(self.x, self.y, self.width, self.height, color.r, color.g, color.b, color.a, true)
+    -- Some engine builds still fail to rasterize filled rects reliably.
+    -- Use scanline fill so button bodies are always visibly filled.
+    _drawButtonScanlineFill(self.x, self.y, self.width, self.height, color)
     gfx.rect(
         self.x,
         self.y,

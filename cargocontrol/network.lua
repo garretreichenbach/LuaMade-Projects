@@ -1,5 +1,5 @@
 -- /lib/network.lua
--- CargoControl Network Layer
+-- cargocontrol Network Layer
 -- Builds a typed message protocol on top of the LuaMade net API.
 -- The dashboard computer uses this as a hub; ship computers use the same
 -- protocol to send heartbeats and receive commands.

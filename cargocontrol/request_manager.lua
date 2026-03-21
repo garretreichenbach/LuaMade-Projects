@@ -1,5 +1,5 @@
 -- /lib/request_manager.lua
--- CargoControl Request Manager
+-- cargocontrol Request Manager
 -- Manages the lifecycle of cargo/logistics requests:
 --   PENDING -> ASSIGNED -> IN_TRANSIT -> COMPLETE | FAILED
 -- Requests are persisted to disk so they survive computer restarts.

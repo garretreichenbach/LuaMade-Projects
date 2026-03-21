@@ -1,5 +1,5 @@
 -- /lib/fleet_manager.lua
--- CargoControl Fleet Manager
+-- cargocontrol Fleet Manager
 -- Tracks known fleets and ships, polls live status from the game API,
 -- and assigns fleets to pending requests.
 -- Relies on: Entity API, Fleet API, Shipyard API, request_manager.lua

@@ -1,12 +1,12 @@
 -- /bin/gui_demo.lua
--- CargoControl - Working Demo Dashboard
+-- cargocontrol - Working Demo Dashboard
 -- Integrates RequestManager and FleetManager with seeded demo data.
 -- Buttons perform real manager operations; stats refresh every frame.
 
 -- dofile() can load any sandbox path; require() only searches /lib/.
 -- Pre-populate package.loaded so nested require() calls inside sibling
 -- modules (e.g. fleet_manager -> config) also hit the cache.
-local _dir = "/home/CargoControl"
+local _dir = "/home/cargocontrol"
 local function load_module(name)
     if not package.loaded[name] then
         package.loaded[name] = dofile(_dir .. "/" .. name .. ".lua") or true
@@ -91,7 +91,10 @@ local lastActionMsg = "Ready. Use the controls below to manage fleets and reques
 
 local manager = gui.GUIManager.new()
 local DEMO_RUN_SECONDS = 15 * 60
+local MOUSE_OFFSET_X = 0
+local MOUSE_OFFSET_Y = 0
 manager:setDataRefreshMs(500)   -- refresh data labels every 500 ms when idle
+manager:setMouseOffset(MOUSE_OFFSET_X, MOUSE_OFFSET_Y)
 manager:setBackgroundColor(0.03, 0.04, 0.07, 1.0)
 
 -- Opaque cover layer to mask terminal text under the dashboard.
@@ -153,7 +156,7 @@ assignBtn:setOnPress(function()
     end
 end)
 
-local repairBtn = gui.Button.new(0, 0, 20, 3, "Req Repair")
+local repairBtn = gui.Button.new(0, 0, 20, 3, "Request Repair")
 repairBtn:setSize(120, 18)
 repairBtn:setNormalColor(0.86, 0.48, 0.11, 1.0)
 repairBtn:setHoverColor(1.0, 0.62, 0.17, 1.0)
@@ -202,7 +205,7 @@ for i = 1, 6 do
     reqRows[i] = t
 end
 
-local newCargoBtn = gui.Button.new(0, 0, 20, 3, "New Cargo Req")
+local newCargoBtn = gui.Button.new(0, 0, 20, 3, "New Cargo Request")
 newCargoBtn:setSize(120, 18)
 newCargoBtn:setNormalColor(0.12, 0.58, 0.25, 1.0)
 newCargoBtn:setHoverColor(0.18, 0.74, 0.34, 1.0)
@@ -415,7 +418,7 @@ local function refreshData()
     cancelBtn:setEnabled(canCancel)
 
     assignBtn:setLabel(string.format("Assign Idle (%d)", idleCount))
-    repairBtn:setLabel("Req Repair")
+    repairBtn:setLabel("Request Repair")
     cancelBtn:setLabel(string.format("Cancel Pending (%d)", #pending))
 
     -- Status bar

@@ -1,5 +1,5 @@
-# CargoControl
-CargoControl is a GUI-based logistics management system for LuaMade computers with a reusable GUI library.
+# cargocontrol
+cargocontrol is a GUI-based logistics management system for LuaMade computers with a reusable GUI library.
 
 ## GUI Library (gui_lib.lua)
 
@@ -37,8 +37,8 @@ A fully integrated demo that wires the GUI library to the real backend managers.
 
 **Buttons and actions:**
 - `Assign Idle` — assigns the first idle fleet to the oldest pending request via `fm:assignFleet()`
-- `Req Repair` — creates a REPAIR request and marks the first non-repairing fleet as REPAIRING
-- `New Cargo Req` — creates a random CARGO request via `rm:createRequest()`
+- `Request Repair` — creates a REPAIR request and marks the first non-repairing fleet as REPAIRING
+- `New Cargo Request` — creates a random CARGO request via `rm:createRequest()`
 - `Cancel Pending` — cancels the oldest pending request via `rm:cancel()`
 
 **Demo seeding:** On first run (no saved requests on disk), 3 requests and 4 fleets in varied statuses are seeded. Subsequent runs load saved state from disk.
@@ -62,7 +62,7 @@ Typed message protocol over the LuaMade `net` API. Hub broadcasts fleet commands
 ### config.lua
 Persists settings, base registry, route definitions, and fleet bindings to the virtual filesystem under `/home/cargocontrol/`.
 
-CargoControl is a GUI-based logistics management system for LuaMade computers. It allows users to automate and control their logistics via a request-based system. It can assign shipyards to replenish and repair fleets, automate cargo delivery between bases, and more.
+cargocontrol is a GUI-based logistics management system for LuaMade computers. It allows users to automate and control their logistics via a request-based system. It can assign shipyards to replenish and repair fleets, automate cargo delivery between bases, and more.
 
 # LuaMade
 LuaMade is a ComputerCraft-style mod for StarMade that adds scriptable Lua computers to the game.
