@@ -1,0 +1,15 @@
+{
+  "hostname": "cargo-dock-01",
+  "displayName": "Dock 01",
+  "role": "SOURCE",
+  "masterHost": "cargo-master",
+  "netSide": "front",
+  "dockPos": { "x": 0, "y": 0, "z": 8 },
+  "storageInventory": "Cargo",
+  "shipCargoInventory": "Cargo",
+  "heartbeatSec": 3,
+  "pollSec": 1,
+  "transferStable": 4,
+  "autoReleaseSec": 120,
+  "activeTransfer": false
+}

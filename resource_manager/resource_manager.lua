@@ -1,7 +1,15 @@
--- /bin/resource_manager.lua
--- ResourceManager - Automated Fleet Cargo Delivery System
--- Main entry point: loads modules, seeds demo data, and runs the POC dashboard.
--- Created by DovTech
+-- /home/resource_manager/resource_manager.lua
+-- CargoControl :: Master Control Program
+-- ----------------------------------------------------------------------------
+-- The central dashboard that coordinates the cargo fleet. It discovers cargo
+-- ships and dock stations on the network, lets the player queue deliveries
+-- between docks, dispatches ships to fulfil them, and tracks every request to
+-- completion. Ships run ship_controller.lua; docks run station_controller.lua.
+--
+-- Setup:
+--   * Computer Block + adjacent Network Module (side configured in config).
+--   * run /home/resource_manager/resource_manager.lua
+-- ----------------------------------------------------------------------------
 
 -- ============================================================================
 -- Module loading
@@ -15,159 +23,130 @@ local function load_module(name)
     return package.loaded[name]
 end
 
+local Protocol       = load_module("protocol")
 local Config         = load_module("config")
 local RequestManager = load_module("request_manager")
 local FleetManager   = load_module("fleet_manager")
 local RMGui          = load_module("gui")
 
 -- ============================================================================
--- Initialize managers
+-- Boot: config, network, managers
 -- ============================================================================
 
 local cfg = Config.load()
+
+-- Acquire the network handle (nil in demo mode / when no module is present).
+local net, netErr = Protocol.openNet(cfg.netSide)
+if net then
+    pcall(function() net.setHostname(cfg.hostname) end)
+else
+    console.print("[master] WARNING: " .. tostring(netErr))
+    console.print("[master] Running without networking (UI only).")
+end
+
+-- The station/entity this master lives on (used for homebase defaults).
+local entity = nil
+do
+    local ok, blk = pcall(function() return console.getBlock() end)
+    if ok and blk then
+        local okE, e = pcall(function() return blk.getEntity() end)
+        if okE then entity = e end
+    end
+end
+
 local rm = RequestManager.new(cfg.requestHistoryLimit)
-local fm = FleetManager.new(nil, rm) -- entity=nil for POC demo
+local fm = FleetManager.new(net, rm, cfg)
 
--- ============================================================================
--- Seed demo data (only on first run)
--- ============================================================================
+if cfg.demoMode then
+    fm:seedDemo()
+    console.print("[master] Demo mode: seeded fake ships and docks.")
+end
 
--- Homebase
+-- Static homebase/stations from config remain available as informational data.
 local homebase = Config.loadHomebase()
-if not homebase then
-    homebase = Config.setHomebase("Central Hub", "2:2:0", "Cargo")
-end
-
--- Extraction stations
 local stations = Config.loadStations()
-if not next(stations) then
-    Config.addStation(stations, "Ore Field Alpha", "5:3:-1", "Cargo", { "Iron Ore", "Copper Ore" })
-    Config.addStation(stations, "Crystal Mine", "8:1:2", "Cargo", { "Crystal Composite" })
-    Config.addStation(stations, "Gas Harvester", "-2:4:0", "Cargo", { "Threns Gas", "Nocx Gas" })
-    stations = Config.loadStations()
+
+-- Kick off discovery so live nodes register quickly.
+fm:discover()
+local lastDiscover = (util.now() or 0) / 1000
+
+-- ============================================================================
+-- Coordination pump (driven from the GUI refresh each frame)
+-- ============================================================================
+
+-- Round-robin cursors for New Request.
+local srcCursor, dstCursor = 0, 0
+
+local function runAutomation()
+    if not cfg.automationEnabled then return end
+    if fm:getIdleCount() <= 0 then return end
+    local pending = rm:getPending()
+    for _, req in ipairs(pending) do
+        if fm:getIdleCount() <= 0 then break end
+        fm:assignFleet(req.id)
+    end
 end
 
--- Demo fleets
-if not next(fm.fleets) then
-    fm.fleets[1] = {
-        id = 1, name = "Hauler Alpha",
-        status = FleetManager.STATUS.IDLE,
-        members = { { name = "HA-01" }, { name = "HA-02" } },
-        assignedRequestId = nil,
-        sector = "2:2:0",
-    }
-    fm.fleets[2] = {
-        id = 2, name = "Hauler Beta",
-        status = FleetManager.STATUS.IDLE,
-        members = { { name = "HB-01" } },
-        assignedRequestId = nil,
-        sector = "2:2:0",
-    }
-    fm.fleets[3] = {
-        id = 3, name = "Hauler Gamma",
-        status = FleetManager.STATUS.DOCKED,
-        members = { { name = "HG-01" }, { name = "HG-02" }, { name = "HG-03" } },
-        assignedRequestId = nil,
-        sector = "2:2:0",
-    }
-    fm.fleets[4] = {
-        id = 4, name = "Hauler Delta",
-        status = FleetManager.STATUS.IDLE,
-        members = { { name = "HD-01" }, { name = "HD-02" } },
-        assignedRequestId = nil,
-        sector = "2:2:0",
-    }
-end
+local function pump()
+    fm:pump()
 
--- Seed initial requests if none exist
-if next(rm.requests) == nil then
-    rm:createRequest({
-        source = "Ore Field Alpha",
-        destination = homebase.name,
-        notes = "Iron ore pickup",
-    })
-    rm:createRequest({
-        source = "Crystal Mine",
-        destination = homebase.name,
-        notes = "Crystal composite delivery",
-    })
+    local t = (util.now() or 0) / 1000
+    if t - lastDiscover >= (cfg.discoverIntervalSec or 15) then
+        lastDiscover = t
+        fm:discover()
+    end
+
+    runAutomation()
 end
 
 -- ============================================================================
--- Callbacks for GUI buttons
+-- GUI callbacks
 -- ============================================================================
 
 local callbacks = {}
+
+callbacks.onPump = pump
 
 function callbacks.onToggleAutomation()
     cfg.automationEnabled = not cfg.automationEnabled
     Config.save(cfg)
 end
 
+function callbacks.onDiscover()
+    fm:discover()
+    return true
+end
+
+-- Creates a delivery between a live SOURCE dock and a live DEST dock.
 function callbacks.onNewRequest()
-    -- Pick a random extraction station as the source.
-    local stationList = {}
-    for _, st in pairs(stations) do
-        table.insert(stationList, st)
+    local sources = fm:getSources()
+    local dests   = fm:getDestinations()
+    if #sources == 0 or #dests == 0 then
+        return nil, "Need at least one SOURCE dock and one DEST dock online."
     end
-    if #stationList == 0 then return nil end
-    local src = stationList[math.random(#stationList)]
+    srcCursor = (srcCursor % #sources) + 1
+    dstCursor = (dstCursor % #dests) + 1
+    local src = sources[srcCursor]
+    local dst = dests[dstCursor]
     return rm:createRequest({
-        source = src.name,
-        destination = homebase.name,
-        notes = "Manual cargo request",
+        source      = src.name,
+        sourceHost  = src.host,
+        destination = dst.name,
+        destHost    = dst.host,
+        notes       = "Cargo run",
     })
 end
 
+-- Assigns the oldest pending request to an idle ship and dispatches it.
 function callbacks.onAssign()
     local pending = rm:getPending()
     if #pending == 0 then return nil, nil end
-    local fleet = fm:assignFleet(pending[1].id)
-    if fleet then
-        return fleet, pending[1]
+    table.sort(pending, function(a, b) return a.createdAt < b.createdAt end)
+    for _, req in ipairs(pending) do
+        local ship = fm:assignFleet(req.id)
+        if ship then return ship, req end
     end
     return nil, nil
-end
-
-function callbacks.onAdvance()
-    -- Advance the oldest active request to the next lifecycle stage.
-    local active = rm:getActive()
-    if #active == 0 then return nil end
-
-    -- Sort oldest first for advancement.
-    table.sort(active, function(a, b) return a.createdAt < b.createdAt end)
-    local req = active[1]
-
-    if req.status == RequestManager.STATUS.ASSIGNED then
-        rm:markPickup(req.id)
-        -- Update fleet status.
-        for _, f in pairs(fm.fleets) do
-            if f.assignedRequestId == req.id then
-                f.status = FleetManager.STATUS.LOADING
-            end
-        end
-        return string.format("Request #%d: fleet arrived at %s, loading cargo.", req.id, req.source or "?")
-
-    elseif req.status == RequestManager.STATUS.PICKUP then
-        rm:markDelivering(req.id)
-        for _, f in pairs(fm.fleets) do
-            if f.assignedRequestId == req.id then
-                f.status = FleetManager.STATUS.IN_TRANSIT
-            end
-        end
-        return string.format("Request #%d: cargo loaded, delivering to %s.", req.id, req.destination or "?")
-
-    elseif req.status == RequestManager.STATUS.DELIVERING then
-        rm:complete(req.id)
-        for _, f in pairs(fm.fleets) do
-            if f.assignedRequestId == req.id then
-                fm:releaseFleet(f.id)
-            end
-        end
-        return string.format("Request #%d: delivery complete!", req.id)
-    end
-
-    return nil
 end
 
 function callbacks.onCancel()
@@ -179,7 +158,7 @@ function callbacks.onCancel()
 end
 
 -- ============================================================================
--- Create and run the dashboard
+-- Run the dashboard
 -- ============================================================================
 
 local manager = RMGui.createDashboard(rm, fm, cfg, stations, homebase, callbacks)

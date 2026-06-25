@@ -131,10 +131,14 @@ function RequestManager:createRequest(params)
     local req = {
         id          = id,
         status      = RequestManager.STATUS.PENDING,
-        source      = params.source or nil,
-        destination = params.destination or nil,
+        source      = params.source or nil,        -- display name of pickup dock
+        destination = params.destination or nil,   -- display name of dropoff dock
+        sourceHost  = params.sourceHost or nil,     -- network host of pickup dock
+        destHost    = params.destHost or nil,       -- network host of dropoff dock
         cargo       = params.cargo or {},
         fleetId     = nil,
+        shipHost    = nil,                          -- assigned cargo ship host
+        stage       = nil,                          -- latest ship-reported stage
         notes       = params.notes or "",
         createdAt   = nowMs(),
         updatedAt   = nowMs(),
@@ -170,8 +174,17 @@ function RequestManager:_transition(id, newStatus, extraFields)
     return true
 end
 
-function RequestManager:assign(id, fleetId)
-    return self:_transition(id, RequestManager.STATUS.ASSIGNED, { fleetId = fleetId })
+function RequestManager:assign(id, shipHost)
+    return self:_transition(id, RequestManager.STATUS.ASSIGNED, { shipHost = shipHost })
+end
+
+-- Records the latest ship-reported stage without changing top-level status.
+function RequestManager:setStage(id, stage)
+    local req = self.requests[id]
+    if not req then return false end
+    req.stage = stage
+    req.updatedAt = nowMs()
+    return true
 end
 
 function RequestManager:markPickup(id)

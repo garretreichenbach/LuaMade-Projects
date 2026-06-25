@@ -15,10 +15,14 @@ local HOMEBASE_FILE = CONFIG_DIR .. "/homebase.json"
 -- ============================================================================
 
 local DEFAULTS = {
-    hostname = "resource-manager-01",
+    hostname = "cargo-master",   -- network hostname of this master computer
+    netSide = "front",           -- side the Network Module is on
     pollIntervalSec = 10,
     requestHistoryLimit = 50,
-    automationEnabled = false,
+    automationEnabled = false,   -- auto-assign idle ships to pending requests
+    discoverIntervalSec = 15,    -- how often to broadcast a discovery ping
+    staleTimeoutSec = 30,        -- drop nodes not heard from in this long
+    demoMode = false,            -- seed fake nodes for UI testing without hardware
 }
 
 -- ============================================================================
@@ -121,12 +125,13 @@ function Config.saveStations(stations)
     return writeJSON(STATIONS_FILE, stations)
 end
 
-function Config.addStation(stations, name, sector, inventoryName, cargoTypes)
+function Config.addStation(stations, name, sector, inventoryName, cargoTypes, role)
     stations[name] = {
         name = name,
         sector = sector,
         inventoryName = inventoryName or "Cargo",
         cargoTypes = cargoTypes or {},
+        role = role or "SOURCE",
     }
     return Config.saveStations(stations)
 end

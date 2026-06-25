@@ -1,0 +1,14 @@
+{
+  "hostname": "cargo-ship-01",
+  "masterHost": "cargo-master",
+  "netSide": "front",
+  "cargoInventory": "Cargo",
+  "dockerPos": { "x": 0, "y": -2, "z": 4 },
+  "arriveRadius": 75,
+  "dockRadius": 6,
+  "dockAttempts": 30,
+  "transferStable": 4,
+  "travelTimeout": 180,
+  "heartbeatSec": 3,
+  "pollSec": 1
+}

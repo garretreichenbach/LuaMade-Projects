@@ -69,7 +69,7 @@ end
 -- cfg: config table
 -- stations: stations table
 -- homebase: homebase table
--- callbacks: { onToggleAutomation, onNewRequest, onAssign, onAdvance, onCancel }
+-- callbacks: { onPump, onToggleAutomation, onNewRequest, onAssign, onDiscover, onCancel }
 function RMGui.createDashboard(rm, fm, cfg, stations, homebase, callbacks)
     local manager = GUI.GUIManager.new()
     manager:setBackgroundColor(COLORS.bg[1], COLORS.bg[2], COLORS.bg[3], COLORS.bg[4])
@@ -105,7 +105,7 @@ function RMGui.createDashboard(rm, fm, cfg, stations, homebase, callbacks)
     overviewPanel:addChild(overviewAutoText)
 
     -- ---- Stations panel (left) ----
-    local stationsPanel = GUI.Panel.new(0, 0, 0, 0, "Extraction Stations")
+    local stationsPanel = GUI.Panel.new(0, 0, 0, 0, "Docks")
     stationsPanel:setBackgroundColor(COLORS.panelBg[1], COLORS.panelBg[2], COLORS.panelBg[3], COLORS.panelBg[4])
     stationsPanel:setBorderColor(COLORS.panelBorder[1], COLORS.panelBorder[2], COLORS.panelBorder[3], COLORS.panelBorder[4])
 
@@ -118,7 +118,7 @@ function RMGui.createDashboard(rm, fm, cfg, stations, homebase, callbacks)
     end
 
     -- ---- Fleets panel (right) ----
-    local fleetPanel = GUI.Panel.new(0, 0, 0, 0, "Fleets")
+    local fleetPanel = GUI.Panel.new(0, 0, 0, 0, "Cargo Ships")
     fleetPanel:setBackgroundColor(COLORS.panelBg[1], COLORS.panelBg[2], COLORS.panelBg[3], COLORS.panelBg[4])
     fleetPanel:setBorderColor(COLORS.panelBorder[1], COLORS.panelBorder[2], COLORS.panelBorder[3], COLORS.panelBorder[4])
 
@@ -160,12 +160,12 @@ function RMGui.createDashboard(rm, fm, cfg, stations, homebase, callbacks)
     -- New request
     local newReqBtn = GUI.Button.new(0, 0, 120, 18, "New Request", function()
         if callbacks.onNewRequest then
-            local req = callbacks.onNewRequest()
+            local req, err = callbacks.onNewRequest()
             if req then
                 lastActionMsg = string.format("Created request #%d: %s -> %s",
                     req.id, req.source or "?", req.destination or "?")
             else
-                lastActionMsg = "No stations available for a new request."
+                lastActionMsg = err or "No docks available for a new request."
             end
         end
     end)
@@ -178,9 +178,9 @@ function RMGui.createDashboard(rm, fm, cfg, stations, homebase, callbacks)
         if callbacks.onAssign then
             local fleet, req = callbacks.onAssign()
             if fleet then
-                lastActionMsg = string.format("Assigned %s to request #%d.", fleet.name, req.id)
+                lastActionMsg = string.format("Assigned %s to request #%d.", fleet.name or fleet.host, req.id)
             else
-                lastActionMsg = "No idle fleets or pending requests."
+                lastActionMsg = "No idle ships, pending requests, or routable docks."
             end
         end
     end)
@@ -188,16 +188,16 @@ function RMGui.createDashboard(rm, fm, cfg, stations, homebase, callbacks)
     assignBtn:setHoverColor(COLORS.btnBlueH[1], COLORS.btnBlueH[2], COLORS.btnBlueH[3], COLORS.btnBlueH[4])
     assignBtn:setPressedColor(COLORS.btnBlueP[1], COLORS.btnBlueP[2], COLORS.btnBlueP[3], COLORS.btnBlueP[4])
 
-    -- Advance (simulate next step in request lifecycle)
-    local advanceBtn = GUI.Button.new(0, 0, 120, 18, "Advance Step", function()
-        if callbacks.onAdvance then
-            local msg = callbacks.onAdvance()
-            lastActionMsg = msg or "No active requests to advance."
+    -- Discover (broadcast a network ping to re-register ships and docks)
+    local discoverBtn = GUI.Button.new(0, 0, 120, 18, "Discover Nodes", function()
+        if callbacks.onDiscover then
+            callbacks.onDiscover()
+            lastActionMsg = "Broadcasting discovery ping to ships and docks..."
         end
     end)
-    advanceBtn:setNormalColor(COLORS.btnOrange[1], COLORS.btnOrange[2], COLORS.btnOrange[3], COLORS.btnOrange[4])
-    advanceBtn:setHoverColor(COLORS.btnOrangeH[1], COLORS.btnOrangeH[2], COLORS.btnOrangeH[3], COLORS.btnOrangeH[4])
-    advanceBtn:setPressedColor(COLORS.btnOrangeP[1], COLORS.btnOrangeP[2], COLORS.btnOrangeP[3], COLORS.btnOrangeP[4])
+    discoverBtn:setNormalColor(COLORS.btnOrange[1], COLORS.btnOrange[2], COLORS.btnOrange[3], COLORS.btnOrange[4])
+    discoverBtn:setHoverColor(COLORS.btnOrangeH[1], COLORS.btnOrangeH[2], COLORS.btnOrangeH[3], COLORS.btnOrangeH[4])
+    discoverBtn:setPressedColor(COLORS.btnOrangeP[1], COLORS.btnOrangeP[2], COLORS.btnOrangeP[3], COLORS.btnOrangeP[4])
 
     -- Cancel pending
     local cancelBtn = GUI.Button.new(0, 0, 120, 18, "Cancel Pending", function()
@@ -221,7 +221,7 @@ function RMGui.createDashboard(rm, fm, cfg, stations, homebase, callbacks)
 
     local bottomBtnLayout = GUI.HorizontalLayout.new(0, 0, 18, 4)
     bottomBtnLayout:addChild(assignBtn)
-    bottomBtnLayout:addChild(advanceBtn)
+    bottomBtnLayout:addChild(discoverBtn)
     bottomBtnLayout:addChild(cancelBtn)
 
     -- ---- Status bar ----
@@ -249,16 +249,32 @@ function RMGui.createDashboard(rm, fm, cfg, stations, homebase, callbacks)
     -- Data refresh
     -- ============================================================================
 
+    -- Formats a sector table { x, y, z } as "x:y:z", or "?" when unknown.
+    local function fmtSector(s)
+        if type(s) == "table" and s.x ~= nil then
+            return string.format("%d:%d:%d", s.x, s.y, s.z)
+        elseif type(s) == "string" then
+            return s
+        end
+        return "?"
+    end
+
     local function refreshData()
+        -- Drain the network and run coordination logic before drawing.
+        if callbacks.onPump then
+            pcall(callbacks.onPump)
+        end
+
         -- Overview
         local fc = fm:countByStatus()
         local totalF = 0
         for _, v in pairs(fc) do totalF = totalF + v end
         overviewFleetText:setText(string.format(
-            "Fleets: %d total   Idle: %d   Active: %d",
+            "Ships: %d online   Idle: %d   Active: %d   Docks: %d",
             totalF,
-            fc.IDLE or 0,
-            (fc.ASSIGNED or 0) + (fc.IN_TRANSIT or 0) + (fc.LOADING or 0) + (fc.UNLOADING or 0)
+            fm:getIdleCount(),
+            (fc.ASSIGNED or 0) + (fc.IN_TRANSIT or 0) + (fc.LOADING or 0) + (fc.UNLOADING or 0),
+            #fm:getStationList()
         ))
 
         local rc = rm:countByStatus()
@@ -271,36 +287,33 @@ function RMGui.createDashboard(rm, fm, cfg, stations, homebase, callbacks)
         ))
 
         local autoState = cfg.automationEnabled and "ON" or "OFF"
-        overviewAutoText:setText("Automation: " .. autoState .. "   Homebase: " .. (homebase and homebase.name or "Not Set"))
+        local net = (fm.net ~= nil) and "online" or "OFFLINE"
+        overviewAutoText:setText("Automation: " .. autoState .. "   Network: " .. net
+            .. "   Host: " .. (cfg.hostname or "?"))
         autoBtn:setLabel("Automation: " .. autoState)
 
-        -- Stations
-        local stationList = {}
-        for _, st in pairs(stations) do
-            table.insert(stationList, st)
-        end
-        table.sort(stationList, function(a, b) return a.name < b.name end)
+        -- Docks (live registered stations)
+        local stationList = fm:getStationList()
         for i = 1, #stationRows do
             local st = stationList[i]
             if st then
-                local cargoStr = #st.cargoTypes > 0 and table.concat(st.cargoTypes, ", ") or "any"
-                stationRows[i]:setText(string.format("%-16s %s  [%s]", st.name, st.sector, truncate(cargoStr, 20)))
+                local occ = st.occupied and "BUSY" or "free"
+                stationRows[i]:setText(string.format("%-14s %-6s %-9s %s",
+                    truncate(st.name or st.host, 14), st.dockRole or "?", fmtSector(st.sector), occ))
             else
                 stationRows[i]:setText("")
             end
         end
 
-        -- Fleets
+        -- Ships (live registered cargo ships)
         local fleets = fm:getFleetList()
         for i = 1, #fleetRows do
             local f = fleets[i]
             if f then
-                local ships = f.members and #f.members or 0
-                local reqTag = f.assignedRequestId
-                    and string.format(" [Req#%d]", f.assignedRequestId) or ""
+                local reqTag = f.requestId and string.format(" [#%s]", tostring(f.requestId)) or ""
                 fleetRows[i]:setText(string.format(
-                    "%-14s  %-11s  %d ship(s)%s",
-                    f.name, f.status, ships, reqTag
+                    "%-14s %-11s %s%s",
+                    truncate(f.name or f.host, 14), f.status or "?", fmtSector(f.sector), reqTag
                 ))
                 local col = FLEET_STATUS_COLORS[f.status] or FLEET_STATUS_COLORS.UNKNOWN
                 fleetRows[i]:setColor(col[1], col[2], col[3], col[4])
@@ -336,7 +349,7 @@ function RMGui.createDashboard(rm, fm, cfg, stations, homebase, callbacks)
         local idleCount = fm:getIdleCount()
         local canAssign = (#pending > 0) and (idleCount > 0)
         assignBtn:setEnabled(canAssign)
-        assignBtn:setLabel(string.format("Assign Fleet (%d)", idleCount))
+        assignBtn:setLabel(string.format("Assign Ship (%d)", idleCount))
         cancelBtn:setEnabled(#pending > 0)
         cancelBtn:setLabel(string.format("Cancel Pending (%d)", #pending))
 
@@ -391,7 +404,7 @@ function RMGui.createDashboard(rm, fm, cfg, stations, homebase, callbacks)
         autoBtn:setSize(btnW, btnH)
         newReqBtn:setSize(btnW, btnH)
         assignBtn:setSize(btnW, btnH)
-        advanceBtn:setSize(btnW, btnH)
+        discoverBtn:setSize(btnW, btnH)
         cancelBtn:setSize(btnW, btnH)
 
         local btnRowY2 = statusBarY - btnH - sectionGap

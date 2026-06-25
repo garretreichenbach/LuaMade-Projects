@@ -1,0 +1,9 @@
+{
+  "hostname": "cargo-master",
+  "netSide": "front",
+  "automationEnabled": false,
+  "discoverIntervalSec": 15,
+  "staleTimeoutSec": 30,
+  "requestHistoryLimit": 50,
+  "demoMode": false
+}
